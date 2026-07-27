@@ -6,7 +6,7 @@ import (
 
 	libpam "github.com/msteinert/pam/v2"
 
-	"github.com/openresourcebase/openresourcebase/internal/oerrors"
+	"github.com/openresourcebuild/openresourcebuild/internal/oerrors"
 )
 
 // AuthResult is the outcome of a successful PamAuthenticate call.

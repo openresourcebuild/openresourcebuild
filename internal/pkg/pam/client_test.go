@@ -6,7 +6,7 @@ import (
 
 	libpam "github.com/msteinert/pam/v2"
 
-	"github.com/openresourcebase/openresourcebase/internal/oerrors"
+	"github.com/openresourcebuild/openresourcebuild/internal/oerrors"
 )
 
 // These tests exercise only the pure-Go validation and error-classification

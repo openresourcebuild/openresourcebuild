@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/openresourcebase/openresourcebase/internal/pkg/pam"
+	"github.com/openresourcebuild/openresourcebuild/internal/pkg/pam"
 )
 
 // ExamplePamAuthenticate shows the one-off convenience form: authenticate
@@ -14,7 +14,7 @@ import (
 // service and system account, but it does prove the code compiles and
 // shows the intended call shape and error handling.
 func ExamplePamAuthenticate() {
-	result, err := pam.PamAuthenticate("openresourcebase", "alice", "qwerty123")
+	result, err := pam.PamAuthenticate("openresourcebuild", "alice", "qwerty123")
 	if err != nil {
 		switch {
 		case errors.Is(err, pam.ErrInvalidCredentials):
@@ -35,7 +35,7 @@ func ExamplePamAuthenticate() {
 // password is validated by whatever policy modules the PAM service's
 // password stack configures (length, complexity, reuse, minimum age).
 func ExamplePamChangePassword() {
-	err := pam.PamChangePassword("openresourcebase", "alice", "qwerty123", "asdfgh456")
+	err := pam.PamChangePassword("openresourcebuild", "alice", "qwerty123", "asdfgh456")
 	if err != nil {
 		switch {
 		case errors.Is(err, pam.ErrInvalidCredentials):

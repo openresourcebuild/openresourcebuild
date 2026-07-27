@@ -1,0 +1,6 @@
+<h1>{{ .title }}</h1>
+<p>Signed in as <strong>{{ .username }}</strong>.</p>
+<p><a href="/v1/accounts/change-password">Change password</a></p>
+<form method="post" action="/logout">
+    <button type="submit">Sign out</button>
+</form>

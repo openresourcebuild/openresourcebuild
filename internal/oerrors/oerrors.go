@@ -1,4 +1,4 @@
-// Package oerrors provides ORB's structured application error type.
+// Package oerrors provides openresourcebuild's structured application error type.
 //
 // It is named oerrors (not errors) so that packages can import it as a
 // drop-in alongside the standard library "errors" package without an
@@ -78,7 +78,7 @@ func (k Kind) String() string {
 // "package.Type.Method" or "package.Func", e.g. "pam.Client.PamAuthenticate".
 type Op string
 
-// Error is ORB's structured error type. Zero or more fields may be unset;
+// Error is openresourcebuild's structured error type. Zero or more fields may be unset;
 // use E to construct one, not a struct literal.
 type Error struct {
 	Op   Op
