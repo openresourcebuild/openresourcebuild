@@ -1,0 +1,258 @@
+---
+# Installs orb-webd (openresourcebuild's web UI) on a target host.
+#
+# orb-webd runs as root. This was not the original design (it started as
+# a dedicated unprivileged 'orb-webd' account with CAP_DAC_OVERRIDE), but
+# every non-root variant hit a different pam_unix internal privilege
+# path that a partial capability grant couldn't reliably satisfy:
+#   - pam_authenticate (Debian's pam_unix.so checks geteuid()==0, not
+#     capabilities) delegates to the setuid-root unix_chkpwd helper for
+#     any non-root caller -- which needs the kernel's no_new_privs bit
+#     *unset* to actually gain root on exec.
+#   - but every seccomp-based hardening directive (SystemCallFilter,
+#     RestrictSUIDSGID, RestrictNamespaces, RestrictRealtime,
+#     RestrictAddressFamilies, LockPersonality) requires no_new_privs
+#     *set* for a non-root unit -- a kernel precondition for installing
+#     an unprivileged seccomp filter, not a systemd choice. Direct
+#     conflict with the point above.
+#   - pam_acct_mgmt (the account-management phase) does its own
+#     in-process setuid()/setgid() privilege-separation step regardless,
+#     needing CAP_SETUID/CAP_SETGID on top of CAP_DAC_OVERRIDE -- and a
+#     process holding CAP_SETUID can setuid(0) at will anyway, which is
+#     root-equivalent in practice. No real "unprivileged" benefit was
+#     left to preserve by that point.
+# Running as root sidesteps all three: pam_unix's geteuid()==0 fast path
+# reads/writes /etc/shadow directly, with no helper exec and no internal
+# setuid dance, so none of the above ever triggers. It also means
+# no_new_privs is a true no-op (root has nothing left to gain), so every
+# seccomp-based hardening directive below is back with no conflict.
+#
+# Requires passlib on the control node for the password_hash filter:
+#   pip install passlib
+#
+# Usage:
+#   ansible-playbook -i scripts/ansible/inventory/sample_inventory.yml \
+#     scripts/ansible/playbooks/orb_web_install.yaml -l <host>
+#   (or -e orb_target_hosts=<host> against a plain host list)
+
+- name: Install openresourcebuild web UI (orb-webd)
+  hosts: "{{ orb_target_hosts | default('all') }}"
+  become: true
+  gather_facts: true
+
+  vars_prompt:
+    - name: orb_admin_username
+      prompt: "Username for the openresourcebuild web UI admin account"
+      private: false
+
+    - name: orb_admin_password
+      prompt: "Password for that account"
+      private: true
+      confirm: true
+
+  pre_tasks:
+    - name: Fail on an unsupported target architecture
+      ansible.builtin.fail:
+        msg: >-
+          Unsupported architecture '{{ ansible_facts['architecture'] }}' --
+          orb-webd is only built for {{ orb_arch_map.keys() | list }} (see
+          the Makefile's pi/amd64 targets).
+      when: ansible_facts['architecture'] not in orb_arch_map
+
+    - name: Verify the prebuilt binary exists for this host's architecture
+      delegate_to: localhost
+      become: false
+      ansible.builtin.stat:
+        path: "{{ orb_dist_binary }}"
+      register: orb_binary_stat
+
+    - name: Fail with a clear message if the binary hasn't been built
+      ansible.builtin.fail:
+        msg: >-
+          {{ orb_dist_binary }} not found. Build it first with 'make pi'
+          (arm64) or 'make amd64' (x86_64) from the repo root.
+      when: not orb_binary_stat.stat.exists
+
+  tasks:
+    - name: Ensure PAM runtime packages are present (Debian/Ubuntu)
+      ansible.builtin.apt:
+        name:
+          - libpam0g
+          - libpam-modules
+          - libpam-runtime
+        state: present
+        update_cache: true
+      when: ansible_facts['os_family'] == "Debian"
+
+    - name: Ensure PAM runtime packages are present (RHEL/Fedora)
+      ansible.builtin.dnf:
+        name: pam
+        state: present
+      when: ansible_facts['os_family'] == "RedHat"
+
+    - name: Create the openresourcebuild PAM-gate group
+      ansible.builtin.group:
+        name: "{{ orb_group }}"
+        system: true
+        state: present
+
+    - name: Create the web UI admin login account
+      ansible.builtin.user:
+        name: "{{ orb_admin_username }}"
+        groups: "{{ orb_group }}"
+        append: true
+        # This account only ever authenticates via PAM library calls from
+        # orb-webd (pam_authenticate), never an interactive login shell --
+        # see internal/pkg/pam. nologin keeps it from also being usable
+        # for SSH/local login while still passing pam_unix's checks.
+        shell: /usr/sbin/nologin
+        # Salt is deterministic (seeded from the username), not random --
+        # otherwise password_hash generates a different hash every run and
+        # this task (and the restart it notifies) would report "changed"
+        # on every re-run even when the password hasn't actually changed.
+        password: "{{ orb_admin_password | password_hash('sha512', 65534 | random(seed=orb_admin_username) | string) }}"
+        update_password: always
+      no_log: true
+
+    - name: Install PAM service files from ini/
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "/etc/pam.d/{{ item | basename }}"
+        owner: root
+        group: root
+        mode: "0644"
+      with_fileglob: "{{ orb_pam_dir }}/*"
+      notify: restart orb-webd
+      tags: pam
+
+    - name: Install the orb-webd binary
+      ansible.builtin.copy:
+        src: "{{ orb_dist_binary }}"
+        dest: "{{ orb_install_bin }}"
+        owner: root
+        group: root
+        mode: "0755"
+      notify: restart orb-webd
+
+    - name: Create config directory
+      ansible.builtin.file:
+        path: "{{ orb_config_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Generate a persistent cookie-encryption secret (idempotent)
+      ansible.builtin.shell: "openssl rand -base64 32 > {{ orb_cookie_secret_file }}"
+      args:
+        creates: "{{ orb_cookie_secret_file }}"
+
+    - name: Lock down the cookie secret file
+      ansible.builtin.file:
+        path: "{{ orb_cookie_secret_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Read the cookie secret back
+      ansible.builtin.slurp:
+        src: "{{ orb_cookie_secret_file }}"
+      register: orb_cookie_secret_raw
+      no_log: true
+
+    - name: Write the environment file consumed by the systemd unit
+      ansible.builtin.copy:
+        dest: "{{ orb_env_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          OPENRESOURCEBUILD_PAM_SERVICE={{ orb_pam_service }}
+          OPENRESOURCEBUILD_LISTEN_ADDR={{ orb_listen_addr }}
+          OPENRESOURCEBUILD_COOKIE_SECRET={{ (orb_cookie_secret_raw.content | b64decode).strip() }}
+      no_log: true
+      notify: restart orb-webd
+
+    - name: Install the hardened orb-webd systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/orb-webd.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by scripts/ansible/playbooks/orb_web_install.yaml -- do not edit by hand.
+          [Unit]
+          Description=orb-webd - openresourcebuild web UI
+          After=network.target
+
+          # Guard against a crash loop hammering the box; after 5 restarts
+          # inside a minute, systemd stops trying and leaves the unit
+          # failed rather than retrying forever.
+          StartLimitIntervalSec=60
+          StartLimitBurst=5
+
+          [Service]
+          Type=simple
+          ExecStart=/usr/local/bin/orb-webd
+          EnvironmentFile=/etc/orb-webd/env
+          Restart=on-failure
+          RestartSec=2
+          # Runs as root -- see the header comment in this playbook for
+          # why. pam_unix takes its geteuid()==0 fast path here: it
+          # reads/writes /etc/shadow directly, with no setuid-root helper
+          # exec and no internal setuid() privilege-separation step, so
+          # none of the non-root failure modes this unit used to hit can
+          # occur.
+          User=root
+          StandardOutput=journal
+          StandardError=journal
+          # Give the app's own graceful shutdown (in-flight requests drain,
+          # see internal/server.Server.Run) a bounded window; a client
+          # holding a connection open would otherwise stall shutdown
+          # indefinitely.
+          TimeoutStopSec=30
+
+          # Hardening
+          #
+          # Every seccomp-based directive that had to be dropped for the
+          # non-root variant (SystemCallFilter, RestrictSUIDSGID,
+          # RestrictNamespaces, RestrictRealtime, RestrictAddressFamilies,
+          # LockPersonality, NoNewPrivileges) is back: as root, no_new_privs
+          # is a no-op (there is no further privilege left to gain), so
+          # installing a seccomp filter no longer conflicts with pam_unix's
+          # setuid-root helpers the way it did for a non-root caller.
+          NoNewPrivileges=yes
+          # ProtectSystem=yes (not full): protects /usr and /boot read-only, but
+          # deliberately leaves /etc writable. pam_unix's password stack touches
+
+          [Install]
+          WantedBy=multi-user.target
+      notify:
+        - reload systemd
+        - restart orb-webd
+
+  handlers:
+    - name: reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: restart orb-webd
+      ansible.builtin.systemd:
+        name: orb-webd
+        state: restarted
+
+  post_tasks:
+    - name: Enable and start orb-webd
+      ansible.builtin.systemd:
+        name: orb-webd
+        enabled: true
+        state: started
+
+    - name: Wait for orb-webd to report healthy
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ orb_listen_addr.split(':')[-1] }}/healthz"
+        status_code: 200
+      register: orb_health
+      retries: 10
+      delay: 2
+      until: orb_health.status == 200

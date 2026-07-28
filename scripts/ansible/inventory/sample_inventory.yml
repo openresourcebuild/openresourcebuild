@@ -1,0 +1,26 @@
+raspberry:
+  hosts:
+    sample-raspberry-pi-5:
+      ansible_host: sample-raspberry-pi-5
+      ansible_user: user
+
+
+nodes:
+  children:
+    raspberry:
+  vars:
+    # playbook_dir is scripts/ansible/playbooks; repo root is three levels up.
+    orb_repo_root: "{{ playbook_dir }}/../../.."
+    orb_pam_dir: "{{ orb_repo_root }}/ini/pam"
+    orb_group: openresourcebuild
+    orb_install_bin: /usr/local/bin/orb-webd
+    orb_config_dir: /etc/orb-webd
+    orb_env_file: "{{ orb_config_dir }}/env"
+    orb_cookie_secret_file: "{{ orb_config_dir }}/cookie_secret"
+    orb_pam_service: openresourcebuild
+    orb_listen_addr: ":8080"
+    orb_arch_map:
+      aarch64: arm64
+      x86_64: amd64
+    orb_binary_arch: "{{ orb_arch_map[ansible_facts['architecture']] | default('amd64') }}"
+    orb_dist_binary: "{{ orb_repo_root }}/dist/orb-webd-linux-{{ orb_binary_arch }}"
