@@ -1,0 +1,13 @@
+#
+# The PAM configuration file for openresourcebuild.
+#
+
+auth      required    pam_faillock.so preauth silent deny=5 unlock_time=900
+auth      [success=1 default=bad] pam_unix.so
+auth      [default=die] pam_faillock.so authfail silent deny=5 unlock_time=900
+auth      sufficient  pam_faillock.so authsucc
+auth      required    pam_deny.so
+account   required    pam_faillock.so
+account   required    pam_unix.so
+password  required    pam_unix.so sha512 shadow
+session   required    pam_unix.so

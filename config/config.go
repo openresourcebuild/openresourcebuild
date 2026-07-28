@@ -27,5 +27,5 @@ var (
 	// ListenAddr is the address openresourcebuild's HTTP server binds to.
 	// Overridable via OPENRESOURCEBUILD_LISTEN_ADDR. Accepts either a bare
 	// port ("8080") or a full host:port pair (see server.normalizeAddr).
-	ListenAddr = cmp.Or(os.Getenv("OPENRESOURCEBUILD_LISTEN_ADDR"), ":8080")
+	ListenAddr = cmp.Or(os.Getenv("OPENRESOURCEBUILD_LISTEN_ADDR"), ":8080") // change to 127.0.0.1:8080
 )

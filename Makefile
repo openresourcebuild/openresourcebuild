@@ -1,5 +1,5 @@
-BINARY      := openresourcebuild
-PKG 		:= ./cmd/openresourcebuild
+BINARY      := orb-webd
+PKG 		:= ./cmd/orb-webd
 IMAGE       := openresourcebuild-builder
 GO_VERSION  := 1.26.5-trixie
 DIST        := dist
